@@ -67,6 +67,10 @@ const path = require("node:path");
     await expect(fifth.getByRole("tab", { selected: true })).toHaveText(
       "串口 5",
     );
+    // Exercise overflow even on runners with narrower fallback fonts.
+    await fifth.locator(".tab-bar").evaluate((bar) => {
+      bar.style.maxWidth = "260px";
+    });
     await fifth.getByRole("button", { name: "向左查看标签" }).click();
     await expect(
       fifth.getByRole("button", { name: "向右查看标签" }),
