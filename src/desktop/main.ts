@@ -19,7 +19,7 @@ import type {
   Snapshot,
   TabState,
 } from "../shared";
-import { storagePaths, prepareStorage } from "./storage";
+import { defaultExportFilename, storagePaths, prepareStorage } from "./storage";
 import { pathToFileURL } from "node:url";
 
 const paths = storagePaths({
@@ -347,10 +347,7 @@ async function createTab() {
     try {
       const chosen = await dialog.showSaveDialog(window, {
         title: "导出日志",
-        defaultPath: join(
-          directory,
-          `Baudloom-${new Date().toISOString().replace(/[:.]/g, "-")}.txt`,
-        ),
+        defaultPath: join(directory, defaultExportFilename()),
         filters: [{ name: "文本日志", extensions: ["txt", "log"] }],
       });
       return chosen.canceled || !chosen.filePath

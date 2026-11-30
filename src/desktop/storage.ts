@@ -1,5 +1,18 @@
 import { dirname, join } from "node:path";
 import { mkdirSync, accessSync, constants } from "node:fs";
+
+export function defaultExportFilename(now = new Date()) {
+  const pad = (value: number, width = 2) => String(value).padStart(width, "0");
+  const date = [now.getFullYear(), pad(now.getMonth() + 1), pad(now.getDate())];
+  const time = [
+    pad(now.getHours()),
+    pad(now.getMinutes()),
+    pad(now.getSeconds()),
+    pad(now.getMilliseconds(), 3),
+  ];
+  return `Baudloom-${date.join("-")}T${time.join("-")}.txt`;
+}
+
 export function storagePaths(options: {
   override?: string;
   portableDir?: string;

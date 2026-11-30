@@ -2,7 +2,7 @@
 
 Baudloom 是一个以接收日志为主的桌面串口调试工具。在同一个窗口里打开多个 COM 口，每个标签页都有自己的日志、发送草稿和会话记录。支持 UTF-8 与 HEX 收发，中文界面，本地运行。
 
-**[下载 Windows x64 目录版（ZIP）](https://github.com/Oniums/baudloom/releases/latest/download/Baudloom-Windows-x64.zip)** · [0.1.9 发布说明与校验文件](https://github.com/Oniums/baudloom/releases/tag/v0.1.9) · [更新记录](CHANGELOG.md) · [报告问题](https://github.com/Oniums/baudloom/issues)
+**[下载 Windows x64 目录版（ZIP）](https://github.com/Oniums/baudloom/releases/latest/download/Baudloom-Windows-x64.zip)** · [0.1.10 发布说明与校验文件](https://github.com/Oniums/baudloom/releases/tag/v0.1.10) · [更新记录](CHANGELOG.md) · [报告问题](https://github.com/Oniums/baudloom/issues)
 
 ![深色主界面，两个串口同时在线，右侧逐条发送命令，左侧查看当前端口的收发日志](docs/assets/baudloom-tabs.png)
 
