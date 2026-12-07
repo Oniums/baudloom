@@ -134,42 +134,45 @@ async function sendOption(page, fn) {
           (await page.evaluate(() => window.baudloom.snapshot())).txBytes,
       )
       .toBeGreaterThan(0);
+    const draft = await page.evaluate(() => window.baudloom.snapshot());
+    assert.equal(draft.draft, true);
     assert.equal(
-      (await page.evaluate(() => window.baudloom.snapshot())).sessionFile,
-      "",
+      path.basename(path.dirname(path.dirname(draft.sessionFile))),
+      "草稿",
     );
     assert.ok(
       (await controls(page).locator("#record-state").textContent()).includes(
-        "未保存",
+        "草稿",
       ),
     );
     assert.equal(
-      await controls(page).locator("#save-session").isEnabled(),
+      await controls(page).locator("#archive-draft").isEnabled(),
       true,
     );
-    assert.ok(!(await readdir(root)).includes("sessions"));
+    assert.ok((await readdir(root)).includes("sessions"));
     const liveId = (await page.evaluate(() => window.baudloom.snapshot()))
       .sessionId;
-    await controls(page).locator("#save-session").check();
+    await controls(page).locator("#archive-draft").click();
     await expect
       .poll(
         async () =>
-          (await page.evaluate(() => window.baudloom.snapshot()))
-            .backfilledEvents,
+          (await page.evaluate(() => window.baudloom.snapshot())).draft,
       )
-      .toBeGreaterThan(0);
+      .toBe(false);
     await expect(controls(page).locator("#record-state")).toContainText(
-      "已补写",
+      "正在保存",
     );
     const savedLive = await page.evaluate(() => window.baudloom.snapshot());
     assert.equal(savedLive.sessionId, liveId);
+    assert.notEqual(savedLive.sessionFile, draft.sessionFile);
+    await assert.rejects(readFile(draft.sessionFile), { code: "ENOENT" });
     assert.equal(savedLive.state, "connected");
-    const backfilled = (await readFile(savedLive.sessionFile, "utf8"))
+    const archived = (await readFile(savedLive.sessionFile, "utf8"))
       .trim()
       .split("\n")
       .map(JSON.parse);
     assert.ok(
-      backfilled.some(
+      archived.some(
         (r) =>
           r.event.kind === "tx-request" &&
           Buffer.from(r.event.data, "base64")
@@ -182,7 +185,7 @@ async function sendOption(page, fn) {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath: file });
     }, exported);
     await controls(page).locator("#export-log").click();
-    await controls(page).locator("#export-scope").selectOption("session");
+    await expect(page.locator("#export-scope")).toHaveValue("session");
     await controls(page).locator("#export-time").uncheck();
     await controls(page).locator("#export-direction").uncheck();
     await controls(page).locator("#export-confirm").click();
@@ -640,7 +643,7 @@ async function sendOption(page, fn) {
     await app.evaluate(({ BaseWindow }) => {
       BaseWindow.getAllWindows()[0].close();
     });
-    await expect(page.locator("#close-dialog")).toContainText("会话文件");
+    await expect(page.locator("#close-dialog")).toContainText("保留草稿");
     await page.getByRole("button", { name: "断开并退出" }).click();
     await closed;
     app = undefined;
@@ -964,7 +967,7 @@ async function sendOption(page, fn) {
       .toBe(true);
     await controls(production).locator("#export-close").click();
     console.log(
-      "PASS Electron: live session text export, cancelled save dialog, keyword highlights/navigation/exclusion/case/context, live recording with raw-cache backfill, inline time/direction preferences, font size, persistent view limits, receive/send splitter, 50000-row virtual viewport and full-cache search; isolated renderer, capture, TX/RX, disk record, pause/clear, untrusted text, reload/offline/exit; disconnected editing, full device names, per-port drafts, history recall without send, exact CR/HEX bytes, saved custom rows, 760px layout, format conversion, checksums, docked command list, selected cyclic send, single timer, reload cancels schedule, opt-in recording, portable storage, checksum range/order, compact rows, draggable and persistent splitters.",
+      "PASS Electron: default disk draft, live archive and full export, log search and display, virtual viewport, TX/RX, pause/clear, reload/offline/exit, command editing, timers, checksums, portable storage and window layouts.",
     );
   } finally {
     if (app) await app.close();

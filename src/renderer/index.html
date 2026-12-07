@@ -286,7 +286,8 @@
         </aside>
       </div>
       <footer class="statusbar">
-        <button id="record-state" title="查看记录详情">未保存</button
+        <button id="record-state" title="查看记录详情">记录设置</button
+        ><button id="archive-draft" type="button" hidden>保存本次记录</button
         ><button id="stop-sending" type="button" hidden>停止定时</button
         ><span id="counts">RX 0 B · TX 0 B</span
         ><span id="app-version" title="Baudloom 软件版本"></span>
@@ -323,8 +324,11 @@
       <div class="settings-row">
         <label
           class="check-label record-choice"
-          title="每 64 MiB 自动分段，不自动删除历史。可在连接前或连接中勾选。连接中勾选会补写仍保留的原始缓存，并持续保存到断开；已淘汰事件无法恢复。"
-          ><input id="save-session" type="checkbox" />保存会话</label
+          title="连接后自动写入完整草稿。保存会话时归档本次记录，包括所有分段。"
+          ><input
+            id="save-session"
+            type="checkbox"
+          />此标签页新连接时直接归档</label
         >
       </div>
       <p class="detail-label">

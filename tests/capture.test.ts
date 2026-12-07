@@ -1,8 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  rmdir,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { EventEmitter } from "node:events";
 import { SerialPortMock } from "serialport";
 import { Capture } from "../src/core/capture";
@@ -427,11 +435,11 @@ test("cancelling during journal persistence prevents the scheduled device write"
   );
 });
 
-test("recording is opt-in: unsaved connections never create a session file", async (t) => {
+test("explicit memory-only callers never create a session file", async (t) => {
   const { c, wire, dir } = await setup(t, async () => {
     throw Error("disk writer must not be called");
   });
-  const { saveSession, ...unsaved } = config;
+  const unsaved = { ...config, saveSession: false };
   await c.connect(unsaved);
   wire.emit("bytes", Buffer.from("hello\r\n"));
   await until(() => c.snapshot().rxBytes === 7);
@@ -458,6 +466,139 @@ test("recording is opt-in: unsaved connections never create a session file", asy
       ending: "none",
     }),
   );
+});
+
+test("default draft retains evicted RX, archives all parts during capture and continues in order", async (t) => {
+  const { c, wire, dir } = await setup(t, (folder, meta) =>
+    Journal.create(folder, meta, {
+      maxBytes: 4096,
+      maxQueueBytes: 4 * 1024 * 1024,
+    }),
+  );
+  c.setViewLimits({ maxRows: 1000, maxChars: 1048576 });
+  await c.connect({ ...config, saveSession: undefined });
+  const draft = c.snapshot();
+  assert.equal(draft.draft, true);
+  assert.equal(dirname(dirname(draft.sessionFile)), join(dir, "草稿"));
+  const chunks = [
+    Buffer.from("early-line\n"),
+    ...Array.from({ length: 12 }, () => Buffer.from("x\n".repeat(100))),
+  ];
+  for (const bytes of chunks) wire.emit("bytes", bytes);
+  await until(() => c.snapshot().totalRows >= 1200);
+  assert.ok(!c.snapshot().rows.some((r) => r.text.includes("early-line")));
+  const exported = join(dir, "full.txt");
+  await c.exportLog(exported, {
+    scope: "session",
+    sessionId: draft.sessionId,
+    mode: "text",
+    timestamps: false,
+    direction: false,
+    afterRowId: 0,
+    query: "",
+    exclude: "",
+    caseSensitive: false,
+    onlyMatches: false,
+  });
+  assert.match(await readFile(exported, "utf8"), /early-line/);
+  const saving = c.startRecording(draft.sessionId);
+  const tail = Buffer.from([0, 0xfe, 0x11]);
+  wire.emit("bytes", tail);
+  await saving;
+  wire.emit("bytes", tail);
+  await c.stop();
+  const saved = c.snapshot();
+  assert.equal(saved.draft, false);
+  assert.equal(saved.sessionId, draft.sessionId);
+  assert.equal(dirname(dirname(saved.sessionFile)), dir);
+  await assert.rejects(access(draft.sessionFile), { code: "ENOENT" });
+  const read = await readSession(saved.sessionFile);
+  assert.ok(read.complete && read.segments > 1);
+  assert.deepEqual(
+    Buffer.concat(
+      read.events
+        .filter((e) => e.kind === "rx")
+        .map((e) => Buffer.from(e.data!, "base64")),
+    ),
+    Buffer.concat([...chunks, tail, tail]),
+  );
+});
+
+test("draft archive collision keeps logging; stopped draft can be reopened and archived", async (t) => {
+  const { c, wire, dir } = await setup(t);
+  await c.connect({ ...config, saveSession: undefined });
+  const draft = c.snapshot();
+  const conflict = join(dir, basename(dirname(draft.sessionFile)));
+  await mkdir(conflict);
+  await writeFile(join(conflict, "other"), "keep");
+  await assert.rejects(c.startRecording(draft.sessionId));
+  assert.equal(c.snapshot().draft, true);
+  assert.equal(await readFile(join(conflict, "other"), "utf8"), "keep");
+  wire.emit("bytes", Buffer.from("after failure\n"));
+  await c.stop();
+  const reopened = await new Capture(dir).openFile(draft.sessionFile);
+  assert.ok(reopened.rows.some((r) => r.text === "after failure"));
+  await rm(join(conflict, "other"));
+  await rmdir(conflict);
+  await c.startRecording(draft.sessionId);
+  assert.ok((await readSession(c.snapshot().sessionFile)).complete);
+  assert.equal(c.snapshot().draft, false);
+  await c.connect({ ...config, saveSession: undefined });
+  assert.notEqual(c.snapshot().sessionId, draft.sessionId);
+});
+
+test("default draft must be writable before the serial adapter opens", async (t) => {
+  const { c, wire } = await setup(t, async () => {
+    throw Error("disk full");
+  });
+  await assert.rejects(
+    c.connect({ ...config, saveSession: undefined }),
+    /disk full/,
+  );
+  assert.equal(wire.opened, false);
+  assert.equal(c.snapshot().state, "error");
+});
+
+test("reconnecting without saving leaves both complete drafts readable in a new workspace", async (t) => {
+  const { c, dir, wire } = await setup(t);
+  const files = [];
+  for (const sample of ["cold boot", "next boot"]) {
+    await c.connect({ ...config, saveSession: undefined });
+    wire.emit("bytes", Buffer.from(sample + "\n"));
+    await c.stop();
+    assert.equal(c.snapshot().draft, true);
+    files.push(c.snapshot().sessionFile);
+  }
+  assert.notEqual(files[0], files[1]);
+  const reader = new Capture(dir);
+  for (const [i, sample] of ["cold boot", "next boot"].entries()) {
+    const snapshot = await reader.openFile(files[i]);
+    assert.equal(snapshot.warning, null);
+    assert.deepEqual(
+      snapshot.rows.filter((r) => r.dir === "RX").map((r) => r.text),
+      [sample],
+    );
+  }
+});
+
+test("bytes delivered while closing the port reach the journal before its stop event", async (t) => {
+  const { c, wire } = await setup(t);
+  const close = wire.close.bind(wire);
+  wire.close = async () => {
+    wire.emit("bytes", Buffer.from("last line\n"));
+    await close();
+  };
+  await c.connect({ ...config, saveSession: undefined });
+  await c.stop();
+  wire.emit("bytes", Buffer.from("stale callback\n"));
+  const { events, complete } = await readSession(c.snapshot().sessionFile);
+  assert.equal(complete, true);
+  assert.equal(events.at(-1)?.kind, "stop");
+  assert.equal(
+    Buffer.from(events.at(-2)!.data!, "base64").toString(),
+    "last line\n",
+  );
+  assert.equal(c.snapshot().rxBytes, 10);
 });
 
 test("starting recording backfills exact cached events, preserves times and connection identity", async (t) => {

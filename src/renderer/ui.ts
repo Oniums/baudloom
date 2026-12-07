@@ -97,7 +97,6 @@ function clearBoundary() {
 }
 let session = "";
 let busy = false;
-let recordingRequestedFor: string | null = null;
 let polling = false;
 let foreground = true;
 let restartPolling: (() => void) | undefined;
@@ -282,16 +281,9 @@ function render(s: Snapshot) {
   ].includes(s.state);
   target.disabled = active;
   const recording = el<HTMLInputElement>("save-session");
-  if (!connected || s.sessionFile || recordingRequestedFor !== s.sessionId)
-    recordingRequestedFor = null;
-  recording.disabled =
-    busy ||
-    recordingRequestedFor !== null ||
-    ["connecting", "stopping"].includes(s.state) ||
-    (connected && Boolean(s.sessionFile));
-  if (active && s.state !== "connecting")
-    recording.checked =
-      Boolean(s.sessionFile) || recordingRequestedFor !== null;
+  const archive = el<HTMLButtonElement>("archive-draft");
+  archive.hidden = !s.draft && !(connected && !s.sessionFile);
+  archive.disabled = busy || s.state === "connecting" || s.state === "stopping";
   baud.disabled = active;
   presets.disabled = active;
   (el("refresh") as HTMLButtonElement).disabled = active;
@@ -341,21 +333,30 @@ function render(s: Snapshot) {
   el("counts").textContent =
     `RX ${humanBytes(s.rxBytes)} · TX ${humanBytes(s.txBytes)}`;
   el("view-state").textContent =
-    `${paused ? "阅读中" : "跟随最新"} · ${s.rows.length} 行${s.totalRows > s.rows.length ? " · 更早内容已淘汰" : ""}`;
+    `${paused ? "阅读中" : "跟随最新"} · ${s.rows.length} 行${s.totalRows > s.rows.length ? " · 更早内容已移出显示缓存" : ""}`;
   el("view-state").title =
     `缓存 ${s.rows.length} / ${s.viewLimits.maxRows} 行 · ${s.viewLimits.maxChars / 1048576} Mi 字符上限`;
   el("back-to-latest").hidden = !paused;
   el("back-to-latest").textContent =
     `回到最新${paused && frozen ? " · 新增 " + Math.max(0, s.totalRows - frozen.totalRows) + " 行" : ""}`;
+  const fileStatus = s.draft
+    ? active
+      ? "正在记录草稿"
+      : "草稿已保留"
+    : active
+      ? "正在保存"
+      : "已保存";
   el("record-details").textContent =
     s.state === "offline"
       ? s.fileKind === "text"
         ? "只读文本 · 无接收时间与方向"
         : "只读 · 未修改原始记录"
       : s.sessionFile
-        ? `${active ? "正在保存" : "已保存"} · ${s.segmentCount} 段 · 已写 ${humanBytes(s.writtenBytes)} · 待写 ${humanBytes(s.pendingBytes)} · ${s.syncedAt ? "最近同步 " + new Date(s.syncedAt).toLocaleTimeString() : "尚未同步"}`
-        : recording.checked && !s.sessionId
-          ? "连接后保存到所选目录"
+        ? `${fileStatus} · ${s.segmentCount} 段 · 已写 ${humanBytes(s.writtenBytes)} · 待写 ${humanBytes(s.pendingBytes)} · ${s.syncedAt ? "最近同步 " + new Date(s.syncedAt).toLocaleTimeString() : "尚未同步"}`
+        : !s.sessionId
+          ? recording.checked
+            ? "连接后直接归档"
+            : "连接后自动记录完整草稿"
           : `未保存 · 可补写 ${s.bufferedEvents} 条事件${s.droppedEvents ? ` · 已淘汰 ${s.droppedEvents} 条` : ""}`;
   if (s.backfillActive) el("record-details").textContent += " · 正在补写缓存…";
   if (s.sessionFile && s.state !== "offline" && s.backfilledEvents)
@@ -367,10 +368,12 @@ function render(s: Snapshot) {
       : s.backfillActive
         ? "正在补写…"
         : s.sessionFile
-          ? `${active ? "正在保存" : "已保存"}${s.backfilledEvents ? " · 已补写缓存" : ""}`
+          ? fileStatus
           : recording.checked && !s.sessionId
             ? "连接后保存"
-            : "未保存";
+            : s.sessionId
+              ? "未保存"
+              : "记录设置";
   el("record-details").textContent += ` · ${s.eventCount} 事件`;
   el("record-state").title =
     el("record-details").textContent + "；点击查看文件与目录";
@@ -498,22 +501,11 @@ async function refresh() {
     refreshing = false;
   }
 }
-el<HTMLInputElement>("save-session").onchange = () => {
-  if (
-    latest?.state === "connected" &&
-    el<HTMLInputElement>("save-session").checked
-  ) {
+el("archive-draft").onclick = () => {
+  if (latest) {
     const id = latest.sessionId;
-    void action(async () => {
-      recordingRequestedFor = id;
-      try {
-        await api.startRecording(id);
-      } catch (error) {
-        recordingRequestedFor = null;
-        throw error;
-      }
-    });
-  } else if (latest) render(latest);
+    void action(() => api.startRecording(id));
+  }
 };
 el("refresh").onclick = () => void action(refresh);
 target.onchange = () => {
@@ -536,7 +528,7 @@ el("connect").onclick = () =>
       source: port.source,
       baudRate,
       serial,
-      saveSession: el<HTMLInputElement>("save-session").checked,
+      saveSession: el<HTMLInputElement>("save-session").checked || undefined,
     });
     sessionStorage.setItem("baudloom.window-port", port.path);
     connectionPanel.remember({ path: port.path, baudRate, serial });

@@ -26,7 +26,6 @@ async function main() {
       source: "synthetic",
       target: "demo",
       baudRate: 921600,
-      saveSession: true,
     });
     const start = performance.now(),
       rssStart = process.memoryUsage().rss;
@@ -45,6 +44,10 @@ async function main() {
       await new Promise((r) => setTimeout(r, 100));
     }
     await c.stop();
+    assert.equal(c.snapshot().draft, true);
+    const archiveStart = performance.now();
+    await c.startRecording(c.snapshot().sessionId);
+    const archiveMs = performance.now() - archiveStart;
     const s = c.snapshot();
     let saved = 0;
     const verified = await scanSession(
@@ -67,6 +70,7 @@ async function main() {
             "synthetic serial input + real disk recording; no GUI or hardware",
           bytes,
           saved,
+          archiveMs,
           retainedRows: s.rows.length,
           rssStartMiB: rssStart / 1048576,
           rssEndMiB: process.memoryUsage().rss / 1048576,

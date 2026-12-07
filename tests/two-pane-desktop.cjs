@@ -31,8 +31,10 @@ const path = require("node:path");
     await expect(page.locator("#connect")).toHaveText("断开");
     await page.locator("#record-state").click();
     await expect(page.locator("#save-session")).not.toBeChecked();
-    await page.locator("#save-session").check();
-    await expect(page.locator("#record-details")).toContainText("已补写");
+    await page.locator("#status-close").click();
+    await page.locator("#archive-draft").click();
+    await page.locator("#record-state").click();
+    await expect(page.locator("#record-details")).toContainText("正在保存");
     await page.locator("#status-close").click();
     await page.locator("#command").fill("123");
     await page.locator("#tx-format").selectOption("hex");
@@ -150,7 +152,7 @@ const path = require("node:path");
     }
     assert.deepEqual(errors, []);
     console.log(
-      "PASS two-pane desktop: collapsed tools, connection and live backfill entry points, timer stop without reopening settings, docked multi-send with restored log width, match/exclude/highlights/context, close/Escape restores all rows, Ctrl+F, 760px menu.",
+      "PASS two-pane desktop: collapsed tools, connection and live archive actions, timer stop without reopening settings, docked multi-send with restored log width, match/exclude/highlights/context, close/Escape restores all rows, Ctrl+F, 760px menu.",
     );
   } finally {
     if (app) await app.close();

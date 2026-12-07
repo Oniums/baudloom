@@ -241,7 +241,7 @@ const path = require("node:path");
     await expect(exitDialog).toBeVisible();
     await expect(exitDialog.locator("li")).toHaveCount(2);
     await expect(
-      exitDialog.getByRole("heading", { name: /未保存/ }),
+      exitDialog.getByRole("heading", { name: /保留草稿/ }),
     ).toHaveCount(1);
     await expect(exitDialog.locator("section")).toHaveCount(1);
     await exitDialog.getByRole("button", { name: "取消" }).click();
@@ -250,7 +250,7 @@ const path = require("node:path");
     await second.locator("#connection-close").click();
     for (const page of [second, third]) {
       const state = await snapshot(page);
-      if (!state.sessionFile)
+      if (state.draft)
         await page.evaluate(
           (id) => window.baudloom.startRecording(id),
           state.sessionId,
@@ -267,7 +267,7 @@ const path = require("node:path");
         await expect(
           exitDialog
             .locator("section")
-            .filter({ hasText: "未保存" })
+            .filter({ hasText: "保留草稿" })
             .locator("li"),
         ).toHaveText("demo-2");
         await exitDialog.getByRole("button", { name: "取消" }).click();

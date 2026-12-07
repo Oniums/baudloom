@@ -21,8 +21,7 @@ export function setupExport(
     selection = "";
   let captured: ReturnType<typeof context>;
   const hints = {
-    cache:
-      "包含清屏前和筛选隐藏的日志。超出内存上限的旧日志，可从已保存的会话导出。",
+    cache: "包含缓存中清屏前和筛选隐藏的日志。导出更早内容请选择完整会话。",
     filtered:
       "导出内存中符合当前显示条件的所有行，包括屏幕外的行。清屏前的内容会跳过。",
     session:
@@ -37,15 +36,21 @@ export function setupExport(
   get("export-log").onclick = () => {
     captured = context();
     selection = selectedText();
+    const fullSession =
+      Boolean(captured.snapshot?.sessionFile) &&
+      captured.snapshot?.fileKind !== "text";
     scope.querySelector<HTMLOptionElement>('[value="session"]')!.disabled =
-      !captured.snapshot?.sessionFile || captured.snapshot.fileKind === "text";
+      !fullSession;
     scope.querySelector<HTMLOptionElement>('[value="selection"]')!.disabled =
       !selection;
     scope.value = selection
       ? "selection"
-      : captured.filter.query || captured.filter.exclude
+      : (captured.filter.onlyMatches && captured.filter.query) ||
+          captured.filter.exclude
         ? "filtered"
-        : "cache";
+        : fullSession
+          ? "session"
+          : "cache";
     scope.dispatchEvent(new Event("change"));
     status.textContent = "";
     dialog.showModal();

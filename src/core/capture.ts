@@ -1,7 +1,7 @@
 import { MAX_COMMAND_SLOTS } from "../send-tools";
 import { serialSettings, serialSummary } from "../serial-settings";
 import { readTextLog } from "./text-import";
-import { extname } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import { validBaudRate } from "../baud-rate";
 import {
   DEFAULT_VIEW_LIMITS,
@@ -41,7 +41,15 @@ export class Capture {
   private error: string | null = null;
   private warning: string | null = null;
   private journal?: EventJournal;
+  private draft = false;
+  private archiving = false;
   private transport?: Transport;
+  private readonly onBytes = (bytes: Buffer) => this.receive(bytes);
+  private readonly onTransportFault = (error: Error) => this.fault(error);
+  private readonly onTransportClosed = () => {
+    if (this.state === "connected" || this.state === "connecting")
+      this.fault(Error("设备意外断开；不会自动重连或重发"));
+  };
   private config?: ConnectionConfig;
   private viewLimits = { ...DEFAULT_VIEW_LIMITS };
   private view = new View(this.viewLimits);
@@ -102,6 +110,7 @@ export class Capture {
       this.backfillActive = false;
       this.droppedEvents = 0;
       this.journal = undefined;
+      this.draft = false;
       this.transport = undefined;
       this.closeTask = undefined;
       this.openTask = undefined;
@@ -121,19 +130,26 @@ export class Capture {
       this.rxBytes = 0;
       this.txBytes = 0;
       try {
+        this.draft = config.saveSession === undefined;
+        const directory = this.draft
+          ? join(
+              this.directory,
+              "草稿",
+              new Date().toISOString().replace(/[:.]/g, "-") +
+                "-" +
+                randomUUID(),
+            )
+          : this.directory;
         this.journal =
-          config.saveSession === true
-            ? await this.writer(this.directory, config)
-            : new MemoryJournal(config, this.viewLimits);
+          config.saveSession === false
+            ? new MemoryJournal(config, this.viewLimits)
+            : await this.writer(directory, config);
         this.connectionId = this.journal.sessionId;
         this.journal.onFault = (e) => this.fault(e);
         this.transport = this.factory(config);
-        this.transport.on("bytes", (bytes: Buffer) => this.receive(bytes));
-        this.transport.on("fault", (error: Error) => this.fault(error));
-        this.transport.on("closed", () => {
-          if (this.state === "connected" || this.state === "connecting")
-            this.fault(Error("设备意外断开；不会自动重连或重发"));
-        });
+        this.transport.on("bytes", this.onBytes);
+        this.transport.on("fault", this.onTransportFault);
+        this.transport.on("closed", this.onTransportClosed);
         // Register the pending open before invoking adapters that may emit a fault synchronously.
         this.openTask = Promise.resolve().then(() => this.transport!.open());
         await this.openTask;
@@ -159,6 +175,25 @@ export class Capture {
   }
   startRecording(sessionId: string): Promise<void> {
     return this.enqueue(async () => {
+      if (
+        this.draft &&
+        this.journal instanceof Journal &&
+        sessionId === this.connectionId &&
+        ["connected", "stopped", "error"].includes(this.state)
+      ) {
+        if (this.exportController) throw Error("请在导出完成后保存草稿");
+        const folder = dirname(this.journal.file);
+        this.archiving = true;
+        try {
+          await this.journal.archiveDraft(
+            join(dirname(dirname(folder)), basename(folder)),
+          );
+          this.draft = false;
+        } finally {
+          this.archiving = false;
+        }
+        return;
+      }
       if (this.state !== "connected" || sessionId !== this.connectionId)
         throw Error("连接或会话已变化");
       if (!(this.journal instanceof MemoryJournal)) return;
@@ -198,7 +233,7 @@ export class Capture {
     });
   }
   private receive(bytes: Buffer) {
-    if (!["connected", "connecting"].includes(this.state)) return;
+    if (!["connected", "connecting", "stopping"].includes(this.state)) return;
     this.rxBytes += bytes.length;
     for (let i = 0; i < bytes.length; i += 16384) {
       if (this.state === "error") break;
@@ -340,9 +375,10 @@ export class Capture {
     if (this.state === "error") return;
     this.error = error instanceof Error ? error.message : String(error);
     this.state = "error";
-    this.warning = this.config?.saveSession
-      ? "采集已停止；故障附近可能有未保存字节，请核对会话。"
-      : "连接已停止；本次未保存会话，窗口中仅保留有限缓存。";
+    this.warning =
+      this.config?.saveSession !== false || this.journal instanceof Journal
+        ? "采集已停止；故障附近可能有未保存字节，请核对会话。"
+        : "连接已停止；本次未保存会话，窗口中仅保留有限缓存。";
     if (this.journal)
       void this.record({ kind: "error", message: this.error }).catch(() => {});
     void this.closeResources();
@@ -357,6 +393,10 @@ export class Capture {
       } catch (e) {
         this.error ??= String(e);
         this.state = "error";
+      } finally {
+        this.transport?.off("bytes", this.onBytes);
+        this.transport?.off("fault", this.onTransportFault);
+        this.transport?.off("closed", this.onTransportClosed);
       }
       try {
         await this.journal?.close();
@@ -472,6 +512,7 @@ export class Capture {
   }
   async exportLog(file: string, request: ExportRequest) {
     validateExport(request);
+    if (this.archiving) throw Error("正在归档草稿，请稍后导出");
     if (this.exportController) throw Error("已有导出正在进行");
     if (request.sessionId !== (this.connectionId || this.offlineFile))
       throw Error("会话已变化，请重新选择导出范围");
@@ -508,6 +549,7 @@ export class Capture {
       fileKind: this.fileKind,
       state: this.state,
       target: this.config?.target ?? "",
+      draft: this.draft && this.journal instanceof Journal,
       sessionFile: this.journal?.file ?? this.offlineFile,
     };
   }

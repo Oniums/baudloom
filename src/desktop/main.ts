@@ -150,9 +150,11 @@ async function confirmStop(selected: Tab[], entireWindow: boolean) {
     confirm: entireWindow ? "断开并退出" : "断开并关闭",
     sessions: live.map((state) => ({
       target: state.target,
-      detail: state.sessionFile
-        ? "关闭前会写完会话文件"
-        : "未保存，关闭后日志将丢失",
+      detail: state.draft
+        ? "关闭前写完并保留草稿"
+        : state.sessionFile
+          ? "关闭前会写完会话文件"
+          : "未保存，关闭后日志将丢失",
     })),
   };
   const contents = tabs.get(activeId)?.view.webContents;

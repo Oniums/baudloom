@@ -24,6 +24,7 @@ export type EventKind =
   "start" | "rx" | "tx-request" | "tx-result" | "mark" | "error" | "stop";
 export interface ConnectionConfig {
   serial?: SerialSettings;
+  /** Omit for a disk draft, true to archive immediately, false for explicit memory-only capture. */
   saveSession?: boolean;
   target: string;
   baudRate: number;
@@ -82,6 +83,7 @@ export interface Snapshot {
   target: string;
   source: Source;
   sessionFile: string;
+  draft?: boolean;
   currentSessionFile: string;
   segmentCount: number;
   viewLimits: ViewLimits;

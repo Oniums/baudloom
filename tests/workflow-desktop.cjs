@@ -75,7 +75,7 @@ const path = require("node:path");
     await controls(page).locator("#record-state").click();
     await expect(controls(page).locator("#status-dialog")).toBeVisible();
     await expect(controls(page).locator("#record-details")).toContainText(
-      "可补写",
+      "正在记录草稿",
     );
     await expect(controls(page).locator("#directory-path")).toContainText(root);
     await page.keyboard.press("Escape");

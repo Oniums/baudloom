@@ -1,6 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
-import { open, mkdir, readdir, stat, type FileHandle } from "node:fs/promises";
-import { createReadStream } from "node:fs";
+import {
+  open,
+  mkdir,
+  readdir,
+  rename,
+  stat,
+  type FileHandle,
+} from "node:fs/promises";
+import { constants, createReadStream } from "node:fs";
 import { join, dirname, basename } from "node:path";
 import { Deque } from "./deque";
 import type { ConnectionConfig, EventInput, StoredEvent } from "../shared";
@@ -76,6 +83,47 @@ export class Journal {
   }
   get eventCount() {
     return this.seq;
+  }
+  /** Move the owning draft folder between writes. RX queued meanwhile follows the move. */
+  async archiveDraft(destination: string) {
+    const move = async () => {
+      const previous = dirname(this.file);
+      await rename(previous, destination);
+      this.file = join(destination, basename(this.file));
+      for (const part of this.parts)
+        part.file = join(destination, basename(part.file));
+    };
+    if (this.closed) {
+      await this.closing;
+      await move();
+      return;
+    }
+    const operation = this.tail.then(async () => {
+      if (this.failure) throw this.failure;
+      try {
+        await this.handle.sync();
+        await this.handle.close();
+      } catch (e) {
+        this.fail(e);
+        throw e;
+      }
+      try {
+        await move();
+      } finally {
+        // Reopen the existing part for append after a successful move or a retryable failure.
+        try {
+          this.handle = await open(
+            this.currentFile,
+            constants.O_WRONLY | constants.O_APPEND,
+          );
+        } catch (e) {
+          this.fail(e);
+          throw e;
+        }
+      }
+    });
+    this.tail = operation.catch(() => {});
+    await operation;
   }
   backfill(events: StoredEvent[]): Promise<unknown> {
     // Enqueue the bounded history synchronously so new RX follows it without a gap.
