@@ -4,7 +4,7 @@ import { mkdtemp, readFile, writeFile, rm, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Journal } from "../src/core/journal";
-import { exportText } from "../src/core/export";
+import { exportText, validateExport } from "../src/core/export";
 import type { ExportRequest } from "../src/shared";
 const options: ExportRequest = {
   scope: "session",
@@ -84,6 +84,45 @@ test("cache and filtered exports have explicit clear/search scope and optional m
     { rows },
   );
   assert.equal((await readFile(file, "utf8")).trim().split("\n").length, 3);
+});
+test("filtered export combines clear boundary, context, type and excluded words", async (t) => {
+  const dir = await fixture(t),
+    file = join(dir, "filtered.log");
+  const rows = [
+    "old",
+    "begin",
+    "error",
+    "noise",
+    "TX",
+    "other",
+    "error",
+    "end",
+  ].map((text, i) => ({
+    id: i + 1,
+    at: "",
+    dir: text === "TX" ? "TX" : "RX",
+    text,
+  }));
+  const request: ExportRequest = {
+    ...options,
+    scope: "filtered",
+    afterRowId: 1,
+    query: "error",
+    exclude: "noise",
+    kind: "RX",
+    context: 2,
+  };
+  await exportText(file, request, { rows });
+  assert.equal(
+    await readFile(file, "utf8"),
+    "begin\nerror\nother\nerror\nend\n",
+  );
+  assert.throws(() =>
+    validateExport({ ...request, kind: "bad" } as unknown as ExportRequest),
+  );
+  assert.throws(() =>
+    validateExport({ ...request, context: -1 } as unknown as ExportRequest),
+  );
 });
 test("cancelled or corrupt full export preserves the destination and cleans temporary files", async (t) => {
   const dir = await fixture(t),

@@ -4,7 +4,7 @@ export function setupToolbar() {
   focusLog.onclick = () => {
     const focused = document.body.classList.toggle("log-only");
     focusLog.setAttribute("aria-pressed", String(focused));
-    focusLog.textContent = focused ? "退出专注" : "专注";
+    focusLog.querySelector("span")!.textContent = focused ? "退出专注" : "专注";
     focusLog.title = focused ? "恢复发送区" : "收起发送区，专注日志";
   };
   const appearance = document.getElementById("appearance")!;
@@ -12,7 +12,10 @@ export function setupToolbar() {
     const theme = light ? "light" : "dark";
     document.documentElement.dataset.theme = theme;
     void window.baudloom.setAppearance(theme).catch(console.error);
-    appearance.setAttribute("aria-pressed", String(light));
+    const label = light ? "深色外观" : "浅色外观";
+    appearance.title = label;
+    appearance.setAttribute("aria-label", label);
+    document.getElementById("appearance-label")!.textContent = label;
   }
   applyTheme(localStorage.getItem("baudloom.appearance") === "light");
   window.addEventListener("storage", (event) => {

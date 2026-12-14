@@ -1,15 +1,18 @@
 import type { LogRow } from "../shared";
+import { lowerBound } from "../log-search";
 
 // Limit spans even for machine-generated rows containing thousands of values.
 function appendLogText(parent: HTMLElement, text: string) {
   const tokens =
-    /\b(?:error|warn(?:ing)?|fatal)\b|(?<=^|\])(?:E|W)(?=:)|\b0x[\da-f]+\b|(?<=[=:])\s*[-+]?\d+(?:\.\d+)?\b/gi;
+    /\b(?:error|warn(?:ing)?|fatal)\b|(?<=^|\])(?:E|W)(?=:)|错误|告警|警告|异常|\b0x[\da-f]+\b|(?<=[=:])\s*[-+]?\d+(?:\.\d+)?\b/gi;
   let offset = 0,
     count = 0;
   for (const match of text.matchAll(tokens)) {
     if (count++ >= 24) break;
     const span = document.createElement("span");
-    span.className = /^[ewf]/i.test(match[0]) ? "log-warning" : "log-value";
+    span.className = /^[ewf错告警异]/i.test(match[0])
+      ? "log-warning"
+      : "log-value";
     span.textContent = match[0];
     parent.append(text.slice(offset, match.index), span);
     offset = match.index! + match[0].length;
@@ -142,12 +145,12 @@ export class LogViewport {
       }
     });
     document.addEventListener("copy", (event) => {
-      event.preventDefault();
       if (document.activeElement !== element) return;
       const value = menuSelection || this.selectedText();
-      if (value) event.clipboardData?.setData("text/plain", value);
+      if (!value) return;
+      event.preventDefault();
+      event.clipboardData?.setData("text/plain", value);
     });
-    document.addEventListener("cut", (event) => event.preventDefault());
     // Once a new pointer action begins, return to the lightweight scrolling view.
     document.addEventListener("pointerdown", (event) => {
       if (event.button === 2 || menu.contains(event.target as Node)) return;
@@ -299,13 +302,21 @@ export class LogViewport {
     this.follow = follow;
   }
   navigateTo(id: number) {
-    const index = this.rows.findIndex((row) => row.id === id);
-    if (index < 0) return;
+    const index = lowerBound(this.rows, id);
+    if (this.rows[index]?.id !== id) return;
     this.follow = false;
+    if (
+      this.activeId === id &&
+      this.offsets[index] >= this.element.scrollTop &&
+      this.offsets[index + 1] <=
+        this.element.scrollTop + this.element.clientHeight
+    )
+      return;
     this.activeId = id;
-    this.element.scrollTop = this.offsets[index];
+    const margin = Math.min(this.lineHeight * 5, this.element.clientHeight / 3);
+    this.element.scrollTop = this.offsets[index] - margin;
     this.draw(true);
-    this.element.scrollTop = this.offsets[index];
+    this.element.scrollTop = this.offsets[index] - margin;
     this.lastScroll = this.element.scrollTop;
   }
   refresh() {
@@ -350,6 +361,7 @@ export class LogViewport {
       this.showDirection,
     ].join("|");
     const sameGeometry = this.geometryKey === geometryKey;
+    if (sameGeometry && previous === this.rows) return;
     if (!sameGeometry) {
       this.heights = new WeakMap();
       this.mounted.clear();
@@ -499,7 +511,7 @@ export class LogViewport {
       if (node === cursor) cursor = cursor.nextSibling;
       else this.body.insertBefore(node, cursor);
     }
-    if (!this.rows.length) {
+    if (!this.rows.length && this.empty) {
       const p = document.createElement("p");
       p.className = "empty";
       p.textContent = this.empty;

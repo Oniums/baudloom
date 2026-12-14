@@ -56,7 +56,7 @@
           <span id="connection-state" role="status">未连接</span
           ><button id="connect" disabled>连接</button>
           <nav aria-label="会话工具">
-            <button id="history" title="打开日志">
+            <button id="history" title="打开日志 · Ctrl+O">
               <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
                 <path d="M3 7V5h7l2 2h8v3 M3 9h19l-3 10H3z" /></svg
               ><span id="history-label">打开日志</span></button
@@ -64,17 +64,14 @@
               <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
                 <path d="M12 15V3m-4 4 4-4 4 4 M4 13v7h16v-7" /></svg
               ><span>导出日志</span></button
-            ><button
-              id="appearance"
-              aria-label="浅色外观"
-              aria-pressed="false"
-              title="浅色外观"
-            >
+            ><button id="appearance" aria-label="浅色外观" title="浅色外观">
               <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
                 <path
                   d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2 M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0"
                 /></svg
-              ><span>浅色外观</span>
+              ><svg class="icon moon" aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z" /></svg
+              ><span id="appearance-label">浅色外观</span>
             </button>
           </nav>
         </header>
@@ -86,8 +83,30 @@
         <div class="session-pane">
           <main>
             <div class="log-heading">
-              <strong>接收日志</strong><span id="view-state">等待连接</span
-              ><select
+              <select
+                id="log-kind"
+                aria-label="筛选日志类型"
+                title="筛选日志类型"
+              >
+                <option value="all">全部日志</option>
+                <option value="RX">接收 RX</option>
+                <option value="TX">发送 TX</option>
+                <option value="alerts">告警与错误</option>
+                <option value="MARK">标记</option>
+                <option value="SYS">系统消息</option>
+              </select>
+              <span id="view-state">等待连接</span>
+              <button
+                id="restore-log"
+                hidden
+                title="恢复缓存中清屏前的内容 · Ctrl+Shift+L"
+              >
+                <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+                  <path d="M9 4 4 9l5 5M4 9h10a6 6 0 0 1 0 12h-3" />
+                </svg>
+                <span>恢复清屏</span>
+              </button>
+              <select
                 id="rx-format"
                 aria-label="接收显示格式"
                 title="接收显示格式"
@@ -100,15 +119,27 @@
                 aria-pressed="false"
                 title="收起发送区，专注日志"
               >
-                专注</button
-              ><button id="pause" aria-pressed="false">暂停滚动</button>
+                <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+                  <path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5" />
+                </svg>
+                <span>专注</span></button
+              ><button id="pause" aria-pressed="false" title="暂停滚动">
+                <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+                  <path d="M8 5v14m8-14v14" stroke-width="3" />
+                </svg>
+                <span>暂停滚动</span>
+              </button>
               <button
                 id="search-options"
                 aria-expanded="false"
                 aria-controls="search-panel"
                 title="查找 · Ctrl+F"
               >
-                查找</button
+                <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+                  <circle cx="10" cy="10" r="6.5" />
+                  <path d="m15 15 6 6" />
+                </svg>
+                <span>查找</span></button
               ><button
                 id="more-tools"
                 popovertarget="more-tools-panel"
@@ -131,13 +162,13 @@
                 ><button
                   id="match-previous"
                   aria-label="上一个匹配行"
-                  title="上一个 · Shift+Enter"
+                  title="上一个 · Shift+Enter 或 Shift+F3"
                 >
                   ↑</button
                 ><button
                   id="match-next"
                   aria-label="下一个匹配行"
-                  title="下一个 · Enter"
+                  title="下一个 · Enter 或 F3"
                 >
                   ↓</button
                 ><button
@@ -155,6 +186,15 @@
                     type="checkbox"
                     checked=""
                   />仅显示匹配行</label
+                ><select
+                  id="search-context"
+                  aria-label="匹配行上下文"
+                  title="同时显示每个匹配行前后的日志"
+                >
+                  <option value="0">不含上下文</option>
+                  <option value="2">前后各 2 行</option>
+                  <option value="5">前后各 5 行</option>
+                  <option value="10">前后各 10 行</option></select
                 ><label class="check-label"
                   ><input id="match-case" type="checkbox" />区分大小写</label
                 >
@@ -173,6 +213,13 @@
               </div>
             </div>
             <div id="reading-panel" class="reading-panel" hidden="">
+              <input
+                id="mark-name"
+                aria-label="标记名称"
+                maxlength="128"
+                placeholder="标记名称（可选）"
+                autocomplete="off"
+              />
               <button id="mark">添加标记</button>
               <select id="mark-list" aria-label="缓存内标记">
                 <option value="">缓存内标记（0）</option>
@@ -188,6 +235,26 @@
               <p class="empty">
                 选择串口后点击连接。未连接时也可先准备发送内容。
               </p>
+            </div>
+            <div id="welcome" hidden>
+              <svg viewBox="0 0 208 56" aria-hidden="true">
+                <path
+                  class="trace-grid"
+                  d="M0 14h208M0 28h208M0 42h208M20 0v56M48 0v56M76 0v56M104 0v56M132 0v56M160 0v56M188 0v56"
+                />
+                <path
+                  class="trace"
+                  d="M4 42h44V14h28v28h14V14h14v28h28V14h14v28h14V14h44"
+                />
+                <circle cx="4" cy="42" r="3" />
+                <circle cx="204" cy="14" r="3" />
+              </svg>
+              <strong>等待连接</strong>
+              <span>选择上方串口并连接，或打开本地日志</span>
+              <div>
+                <button id="welcome-open">打开日志 <kbd>Ctrl O</kbd></button>
+                <button id="welcome-tab">新建标签 <kbd>Ctrl T</kbd></button>
+              </div>
             </div>
             <div class="view-status follow-overlay">
               <button id="back-to-latest" hidden="">回到最新</button>
@@ -289,7 +356,13 @@
         <button id="record-state" title="查看记录详情">记录设置</button
         ><button id="archive-draft" type="button" hidden>保存本次记录</button
         ><button id="stop-sending" type="button" hidden>停止定时</button
-        ><span id="counts">RX 0 B · TX 0 B</span
+        ><span id="counts">
+          <span id="rx-trend" hidden title="最近最多 30 次的接收速率 · 自动缩放"
+            ><svg aria-hidden="true" viewBox="0 0 60 16"><polyline /></svg
+          ></span>
+          <b>RX</b><span id="rx-total">0 B</span><span id="rx-rate"></span>
+          <b>TX</b><span id="tx-total">0 B</span
+          ><span id="tx-rate"></span> </span
         ><span id="app-version" title="Baudloom 软件版本"></span>
       </footer>
     </div>
@@ -298,14 +371,16 @@
       <button id="select-log-all">全选日志</button>
     </div>
     <div id="more-tools-panel" popover="" aria-label="接收操作">
-      <button id="clear">清屏</button
+      <button id="clear">清屏 <kbd>Ctrl L</kbd></button
       ><button
         id="view-options"
         aria-expanded="false"
         aria-controls="view-settings"
       >
         视图设置</button
-      ><button id="reading-options" aria-expanded="false">标记与计时</button>
+      ><button id="reading-options" aria-expanded="false">
+        标记与计时 <kbd>Ctrl B</kbd>
+      </button>
     </div>
     <dialog
       id="close-dialog"

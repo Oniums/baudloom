@@ -3,7 +3,8 @@ import { version } from "../../package.json";
 import { setupToolbar } from "./toolbar";
 import { setupConnectionPanel } from "./connection-panel";
 import { setupReading } from "./reading-panel";
-import { compileSearch, type LogFilter } from "../log-search";
+import { compileSearch, lowerBound, type LogFilter } from "../log-search";
+import { TrafficMeter, humanBytes } from "../traffic";
 import { setupExport } from "./export-panel";
 import { BAUD_RATES, parseBaudRate } from "../baud-rate";
 import { rowsAfterClear } from "../clear-boundary";
@@ -60,6 +61,9 @@ const target = el<HTMLSelectElement>("target"),
   baud = el<HTMLInputElement>("baud"),
   command = el<HTMLTextAreaElement>("command");
 const search = el<HTMLInputElement>("search"),
+  kind = el<HTMLSelectElement>("log-kind"),
+  context = el<HTMLSelectElement>("search-context"),
+  markName = el<HTMLInputElement>("mark-name"),
   mode = el<HTMLSelectElement>("rx-format");
 const presets = el<HTMLSelectElement>("baud-presets");
 presets.append(
@@ -103,6 +107,8 @@ let restartPolling: (() => void) | undefined;
 let renderedKey = "";
 let searchKey = "";
 let compiled = compileSearch(currentFilter());
+const meter = new TrafficMeter();
+const syncTime = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
 let uiError = "";
 const logViewport = new LogViewport(el("log"));
 function currentFilter(): LogFilter {
@@ -111,6 +117,8 @@ function currentFilter(): LogFilter {
     exclude: el<HTMLInputElement>("search-exclude").value,
     caseSensitive: el<HTMLInputElement>("match-case").checked,
     onlyMatches: el<HTMLInputElement>("filter-matches").checked,
+    kind: kind.value as LogFilter["kind"],
+    context: Number(context.value) as LogFilter["context"],
   };
 }
 setupExport(
@@ -124,16 +132,19 @@ setupExport(
   }),
 );
 function updateMatchCount() {
-  el("match-count").textContent = matches.length
-    ? `${Math.max(0, matches.indexOf(activeMatch)) + 1} / ${matches.length} 个匹配行`
-    : "0 个匹配行";
+  setText(
+    "match-count",
+    matches.length
+      ? `${lowerBound(matches, activeMatch) + 1} / ${matches.length} 个匹配行`
+      : "0 个匹配行",
+  );
   el<HTMLButtonElement>("match-previous").disabled = !matches.length;
   el<HTMLButtonElement>("match-next").disabled = !matches.length;
 }
 function navigateMatch(step: number) {
   if (!matches.length) return;
   const index =
-    (matches.indexOf(activeMatch) + step + matches.length) % matches.length;
+    (lowerBound(matches, activeMatch) + step + matches.length) % matches.length;
   activeMatch = matches[index];
   logViewport.navigateTo(activeMatch);
   updateMatchCount();
@@ -145,6 +156,7 @@ function openSearch() {
   el("search-panel").hidden = false;
   el("search-options").setAttribute("aria-expanded", "true");
   search.focus();
+  search.select();
 }
 function closeSearch() {
   search.value = "";
@@ -188,6 +200,7 @@ const connectionPanel = setupConnectionPanel(sendPanel, () => latest, failure);
 const readingPanel = setupReading(
   (id) => {
     freeze();
+    kind.value = "all";
     search.value = "";
     el<HTMLInputElement>("search-exclude").value = "";
     cleared = undefined;
@@ -197,13 +210,22 @@ const readingPanel = setupReading(
   },
   (ids) => logViewport.selectRows(ids),
 );
+function setPaused(value: boolean) {
+  paused = value;
+  frozen = value ? latest : null;
+  logViewport.setFollowing(!value && !compiled.active && !compiled.excluding);
+  const pause = el("pause");
+  pause.title = pause.querySelector("span")!.textContent = value
+    ? "继续跟随"
+    : "暂停滚动";
+  pause
+    .querySelector("path")!
+    .setAttribute("d", value ? "M8 5 18 12 8 19Z" : "M8 5v14m8-14v14");
+  pause.setAttribute("aria-pressed", String(value));
+}
 function freeze() {
   if (paused) return;
-  paused = true;
-  frozen = latest;
-  logViewport.setFollowing(false);
-  el("pause").textContent = "继续跟随";
-  el("pause").setAttribute("aria-pressed", "true");
+  setPaused(true);
   if (latest) render(latest);
 }
 logViewport.onBrowse = freeze;
@@ -221,9 +243,10 @@ function updateDeviceName() {
     selected?.label ??
     (target.value ? (target.selectedOptions[0]?.text ?? target.value) : "");
   target.title = label;
-  document.title =
+  const title =
     latest?.state === "connected" ? `Baudloom · ${latest.target}` : "Baudloom";
-  el("device-name").textContent = label || "未选择";
+  if (document.title !== title) document.title = title;
+  setText("device-name", label || "未选择");
   sendPanel.setContext(latest, selected, busy);
   el<HTMLButtonElement>("connect").disabled =
     busy ||
@@ -251,23 +274,30 @@ async function action(fn: () => Promise<unknown>) {
     await poll();
   }
 }
-function humanBytes(n: number) {
-  return n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KiB`;
+function setText(id: string, text: string) {
+  const node = el(id);
+  if (node.textContent !== text) node.textContent = text;
 }
-function render(s: Snapshot) {
-  latest = s;
-  const connected = s.state === "connected",
-    active = ["connecting", "connected", "stopping"].includes(s.state);
-  if (session !== s.sessionId) {
-    session = s.sessionId;
-    cleared = undefined;
-    paused = false;
-    frozen = null;
-    activeMatch = 0;
-    renderedKey = "";
-    el("pause").textContent = "暂停滚动";
-    el("pause").setAttribute("aria-pressed", "false");
+function updateTraffic(s: Snapshot) {
+  setText("rx-total", humanBytes(s.rxBytes));
+  setText("tx-total", humanBytes(s.txBytes));
+  const sample = meter.update(s, performance.now());
+  if (sample === undefined) return;
+  setText("rx-rate", sample ? humanBytes(sample.rxRate) + "/s" : "");
+  setText("tx-rate", sample ? humanBytes(sample.txRate) + "/s" : "");
+  const trend = el("rx-trend");
+  trend.hidden = !sample || sample.history.length < 2;
+  if (sample && !trend.hidden) {
+    const peak = Math.max(1, ...sample.history);
+    const step = 60 / (sample.history.length - 1);
+    const points = sample.history.map(
+      (value, i) =>
+        (i * step).toFixed(1) + "," + (15 - (14 * value) / peak).toFixed(1),
+    );
+    trend.querySelector("polyline")!.setAttribute("points", points.join(" "));
   }
+}
+function renderConnection(s: Snapshot, active: boolean, connected: boolean) {
   el("connect").textContent = connected
     ? "断开"
     : s.state === "connecting"
@@ -275,21 +305,14 @@ function render(s: Snapshot) {
       : s.state === "stopping"
         ? "停止中…"
         : "连接";
-  (el("connect") as HTMLButtonElement).disabled = [
-    "connecting",
-    "stopping",
-  ].includes(s.state);
   target.disabled = active;
-  const recording = el<HTMLInputElement>("save-session");
-  const archive = el<HTMLButtonElement>("archive-draft");
-  archive.hidden = !s.draft && !(connected && !s.sessionFile);
-  archive.disabled = busy || s.state === "connecting" || s.state === "stopping";
   baud.disabled = active;
   presets.disabled = active;
   (el("refresh") as HTMLButtonElement).disabled = active;
   (el("directory") as HTMLButtonElement).disabled = active;
   (el("history") as HTMLButtonElement).disabled = active;
-  (el("mark") as HTMLButtonElement).disabled = !connected;
+  el("pause").hidden = s.state === "offline";
+  markName.disabled = !connected;
   if (
     active &&
     target.value !== s.target &&
@@ -297,7 +320,6 @@ function render(s: Snapshot) {
   ) {
     target.value = s.target;
   }
-  updateDeviceName();
   connectionPanel.update();
   mode.disabled = s.fileKind === "text";
   document
@@ -326,19 +348,48 @@ function render(s: Snapshot) {
           ? "本次会话"
           : "接收";
   el("session-title").title = s.sessionFile;
-  el("error").textContent = s.error ?? uiError;
+}
+function render(s: Snapshot, reopened = false) {
+  const previous = latest;
+  latest = s;
+  const connected = s.state === "connected",
+    active = ["connecting", "connected", "stopping"].includes(s.state);
+  const newSession = reopened || session !== s.sessionId;
+  if (newSession) {
+    session = s.sessionId;
+    cleared = undefined;
+    setPaused(false);
+    markName.value = "";
+    if (s.fileKind === "text" && kind.value !== "alerts") kind.value = "all";
+    for (const option of kind.options)
+      option.hidden =
+        s.fileKind === "text" && !["all", "alerts"].includes(option.value);
+    activeMatch = 0;
+    renderedKey = "";
+  }
+  if (newSession || s.state !== previous?.state)
+    renderConnection(s, active, connected);
+  updateDeviceName();
+  const recording = el<HTMLInputElement>("save-session");
+  const archive = el<HTMLButtonElement>("archive-draft");
+  archive.hidden = !s.draft && !(connected && !s.sessionFile);
+  archive.disabled = busy || s.state === "connecting" || s.state === "stopping";
+  el<HTMLButtonElement>("mark").disabled = !connected || busy;
+  setText("error", s.error ?? uiError);
   el("error").hidden = !(s.error || uiError);
-  el("notice").textContent = s.warning ?? "";
+  setText("notice", s.warning ?? "");
   el("notice").hidden = !s.warning;
-  el("counts").textContent =
-    `RX ${humanBytes(s.rxBytes)} · TX ${humanBytes(s.txBytes)}`;
-  el("view-state").textContent =
-    `${paused ? "阅读中" : "跟随最新"} · ${s.rows.length} 行${s.totalRows > s.rows.length ? " · 更早内容已移出显示缓存" : ""}`;
+  updateTraffic(s);
+  el("restore-log").hidden = !cleared;
+  el("clear").toggleAttribute("disabled", !s.rows.length);
   el("view-state").title =
     `缓存 ${s.rows.length} / ${s.viewLimits.maxRows} 行 · ${s.viewLimits.maxChars / 1048576} Mi 字符上限`;
-  el("back-to-latest").hidden = !paused;
-  el("back-to-latest").textContent =
-    `回到最新${paused && frozen ? " · 新增 " + Math.max(0, s.totalRows - frozen.totalRows) + " 行" : ""}`;
+  el("back-to-latest").hidden = !paused || s.state === "offline";
+  if (paused && frozen)
+    setText(
+      "back-to-latest",
+      "回到最新 · 新增 " + Math.max(0, s.totalRows - frozen.totalRows) + " 行",
+    );
   const fileStatus = s.draft
     ? active
       ? "正在记录草稿"
@@ -346,23 +397,23 @@ function render(s: Snapshot) {
     : active
       ? "正在保存"
       : "已保存";
-  el("record-details").textContent =
+  let details =
     s.state === "offline"
       ? s.fileKind === "text"
         ? "只读文本 · 无接收时间与方向"
         : "只读 · 未修改原始记录"
       : s.sessionFile
-        ? `${fileStatus} · ${s.segmentCount} 段 · 已写 ${humanBytes(s.writtenBytes)} · 待写 ${humanBytes(s.pendingBytes)} · ${s.syncedAt ? "最近同步 " + new Date(s.syncedAt).toLocaleTimeString() : "尚未同步"}`
+        ? `${fileStatus} · ${s.segmentCount} 段 · 已写 ${humanBytes(s.writtenBytes)} · 待写 ${humanBytes(s.pendingBytes)} · ${s.syncedAt ? "最近同步 " + syncTime.format(new Date(s.syncedAt)) : "尚未同步"}`
         : !s.sessionId
           ? recording.checked
             ? "连接后直接归档"
             : "连接后自动记录完整草稿"
           : `未保存 · 可补写 ${s.bufferedEvents} 条事件${s.droppedEvents ? ` · 已淘汰 ${s.droppedEvents} 条` : ""}`;
-  if (s.backfillActive) el("record-details").textContent += " · 正在补写缓存…";
+  if (s.backfillActive) details += " · 正在补写缓存…";
   if (s.sessionFile && s.state !== "offline" && s.backfilledEvents)
-    el("record-details").textContent +=
-      ` · 已补写 ${s.backfilledEvents} 条${s.droppedEvents ? `（已淘汰 ${s.droppedEvents} 条无法补写）` : ""}`;
-  el("record-state").textContent =
+    details += ` · 已补写 ${s.backfilledEvents} 条${s.droppedEvents ? `（已淘汰 ${s.droppedEvents} 条无法补写）` : ""}`;
+  setText(
+    "record-state",
     s.state === "offline"
       ? "只读"
       : s.backfillActive
@@ -373,21 +424,27 @@ function render(s: Snapshot) {
             ? "连接后保存"
             : s.sessionId
               ? "未保存"
-              : "记录设置";
-  el("record-details").textContent += ` · ${s.eventCount} 事件`;
-  el("record-state").title =
-    el("record-details").textContent + "；点击查看文件与目录";
-  el("record-file").textContent =
-    s.currentSessionFile || s.sessionFile || "尚未生成会话文件";
+              : "记录设置",
+  );
+  details += " · " + s.eventCount + " 事件";
+  setText("record-details", details);
+  el("record-state").title = details + "；点击查看文件与目录";
+  setText(
+    "record-file",
+    s.currentSessionFile || s.sessionFile || "尚未生成会话文件",
+  );
+  renderLog(s);
+}
+function renderLog(s: Snapshot) {
   const display = paused && frozen ? frozen : s;
   const filter = currentFilter();
-  const query = filter.query;
-  const filterKey = JSON.stringify(filter);
+  const filterKey = JSON.stringify([filter, clearBoundary(), mode.value]);
   const key = [
     display.sessionId,
+    paused,
     display.totalRows,
     display.rxBytes,
-    JSON.stringify(clearBoundary()),
+    display.viewUpdate?.cursor.revision,
     filterKey,
     mode.value,
     display.state,
@@ -397,33 +454,69 @@ function render(s: Snapshot) {
   ].join("|");
   if (key === renderedKey) return;
   renderedKey = key;
-  if (searchKey !== filterKey) {
+  const filterChanged = searchKey !== filterKey;
+  if (filterChanged) {
     searchKey = filterKey;
     compiled = compileSearch(filter);
   }
   readingPanel.update(display.rows, display.sessionId + ":" + mode.value);
   const retained = rowsAfterClear(display.rows, clearBoundary());
-  const rows =
-    filter.exclude || (compiled.active && filter.onlyMatches)
-      ? retained.filter((row) => compiled.visible(row.text))
-      : retained;
-  matches = compiled.active
-    ? rows.filter((row) => compiled.matches(row.text)).map((row) => row.id)
-    : [];
-  if (!matches.includes(activeMatch)) activeMatch = matches[0] ?? 0;
+  const result = compiled.select(retained);
+  const rows = result.rows;
+  matches = result.matches;
+  const lostMatch = matches[lowerBound(matches, activeMatch)] !== activeMatch;
+  if (lostMatch) activeMatch = matches[0] ?? 0;
+  const finding = compiled.active || compiled.excluding;
+  const filtered = finding || kind.value !== "all";
+  const welcome =
+    !s.sessionId && s.state === "idle" && !filtered && !rows.length;
+  el("welcome").hidden = !welcome;
+  el("log").hidden = welcome;
+  kind.classList.toggle("active", kind.value !== "all");
+  context.disabled = !filter.onlyMatches;
+  const state =
+    paused && s.state !== "offline"
+      ? "阅读中"
+      : finding
+        ? "查找中"
+        : s.state === "offline"
+          ? "只读"
+          : !s.sessionId
+            ? "待连接"
+            : "跟随最新";
+  const count =
+    rows.length === display.rows.length
+      ? String(rows.length)
+      : rows.length + " / " + display.rows.length;
+  setText(
+    "view-state",
+    state +
+      " · " +
+      count +
+      " 行" +
+      (display.totalRows > display.rows.length
+        ? " · 更早内容已移出显示缓存"
+        : ""),
+  );
   updateMatchCount();
   logViewport.set(
     rows,
-    !paused && !query && !filter.exclude,
-    query
-      ? "当前缓存没有匹配内容"
-      : s.sessionId
-        ? "等待新记录（清屏不删除原始缓存或磁盘记录）"
-        : "选择串口后点击连接，或打开已有会话记录。",
+    !paused && !finding,
+    welcome
+      ? ""
+      : filtered
+        ? "没有符合条件的日志，请调整类型或关键词"
+        : cleared
+          ? "已清屏，可恢复仍在缓存中的日志"
+          : s.state === "offline"
+            ? "文件中没有可显示的日志"
+            : "等待接收数据…",
     compiled.highlights,
     activeMatch,
     rows === display.rows,
   );
+  if (activeMatch && (filterChanged || lostMatch))
+    logViewport.navigateTo(activeMatch);
 }
 async function poll() {
   if (polling) return;
@@ -534,21 +627,13 @@ el("connect").onclick = () =>
     connectionPanel.remember({ path: port.path, baudRate, serial });
   });
 el("pause").onclick = () => {
-  paused = !paused;
-  frozen = paused ? latest : null;
-  logViewport.setFollowing(!paused && !search.value);
-  el("pause").textContent = paused ? "继续跟随" : "暂停滚动";
-  el("pause").setAttribute("aria-pressed", String(paused));
+  setPaused(!paused);
   renderedKey = "";
   if (latest) render(latest);
 };
 function resumeFollowing() {
-  paused = false;
-  frozen = null;
+  setPaused(false);
   renderedKey = "";
-  logViewport.setFollowing(true);
-  el("pause").textContent = "暂停滚动";
-  el("pause").setAttribute("aria-pressed", "false");
   if (latest) render(latest);
 }
 logViewport.onReachTail = () => {
@@ -565,25 +650,45 @@ el("clear").onclick = () => {
   cleared = latest?.clearBoundaries ?? { text: end, hex: end };
   resumeFollowing();
 };
-search.oninput = () => {
+el("restore-log").onclick = () => {
+  cleared = undefined;
   renderedKey = "";
   if (latest) render(latest);
 };
-for (const id of ["search-exclude", "match-case", "filter-matches"]) {
+search.oninput = () => {
+  activeMatch = 0;
+  if (latest) renderLog(latest);
+};
+for (const id of [
+  "search-exclude",
+  "match-case",
+  "filter-matches",
+  "log-kind",
+  "search-context",
+]) {
   el(id).addEventListener("input", () => {
-    renderedKey = "";
-    if (latest) render(latest);
+    if (latest) renderLog(latest);
   });
 }
 mode.onchange = () => {
-  paused = false;
-  frozen = null;
-  el("pause").textContent = "暂停滚动";
-  el("pause").setAttribute("aria-pressed", "false");
+  setPaused(false);
   renderedKey = "";
   void poll();
 };
-el("mark").onclick = () => void action(() => api.mark("手工标记"));
+el("mark").onclick = () =>
+  void action(async () => {
+    const value = markName.value;
+    await api.mark(value.trim() || "手工标记");
+    if (value === markName.value) markName.value = "";
+  });
+markName.onkeydown = (event) => {
+  if (event.key === "Enter" && !event.isComposing && !event.repeat) {
+    event.preventDefault();
+    el("mark").click();
+  }
+};
+el("welcome-open").onclick = () => el("history").click();
+el("welcome-tab").onclick = () => el("add-tab").click();
 el("history").onclick = () =>
   void action(async () => {
     el("history-label").textContent = "读取中…";
@@ -591,7 +696,8 @@ el("history").onclick = () =>
       const s = await api.openSession();
       if (s) {
         mode.value = "text";
-        render(s);
+        kind.value = "all";
+        render(s, true);
       }
     } finally {
       el("history-label").textContent = "打开日志";
@@ -614,10 +720,36 @@ setupTabs(api, failure, (visible) => {
 });
 document.addEventListener("keydown", (e) => {
   if (e.isComposing) return;
+  if (document.querySelector("dialog[open]")) return;
+  if (e.key === "F3") {
+    e.preventDefault();
+    if (el("search-panel").hidden) openSearch();
+    else navigateMatch(e.shiftKey ? -1 : 1);
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    const key = e.key.toLowerCase();
+    if (key === "b" && !e.shiftKey) {
+      e.preventDefault();
+      el("more-tools-panel").hidePopover();
+      if (el("reading-panel").hidden) el("reading-options").click();
+      if (markName.disabled) el("mark-list").focus();
+      else markName.focus();
+      return;
+    }
+    if (key === "l" || (key === "o" && !e.shiftKey)) {
+      e.preventDefault();
+      if (e.repeat) return;
+      el("more-tools-panel").hidePopover();
+      if (key === "o") el("history").click();
+      else if (!e.shiftKey) el("clear").click();
+      else if (cleared) el("restore-log").click();
+      return;
+    }
+  }
   if (
     e.key === "Escape" &&
     !el("search-panel").hidden &&
-    !document.querySelector("dialog[open]") &&
     !(e.target as Element).closest("[popover]")
   ) {
     e.preventDefault();
@@ -634,7 +766,7 @@ document.addEventListener("keydown", (e) => {
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
     e.preventDefault();
-    if (!document.querySelector("dialog[open]")) openSearch();
+    openSearch();
   }
 });
 void (async () => {

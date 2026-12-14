@@ -142,6 +142,7 @@ export function setupConnectionPanel(
     dialog.showModal();
   };
   el("connection-close").onclick = () => dialog.close();
+  baud.addEventListener("input", update);
   for (const key of fields)
     el(`serial-${key}`).onchange = () => {
       saved = read();

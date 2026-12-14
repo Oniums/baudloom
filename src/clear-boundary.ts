@@ -1,17 +1,26 @@
 import type { ClearBoundary, LogRow } from "./shared";
+import { lowerBound } from "./log-search";
 
 export function rowsAfterClear(
   rows: LogRow[],
   boundary: ClearBoundary,
 ): LogRow[] {
   if (!boundary.afterRowId && !boundary.partial) return rows;
-  const visible: LogRow[] = [];
-  for (const row of rows) {
-    if (row.id <= boundary.afterRowId) continue;
-    if (boundary.partial && row.rxLine === boundary.partial.line) {
-      const text = row.text.slice(boundary.partial.chars);
-      if (text) visible.push({ ...row, text });
-    } else visible.push(row);
+  const start = lowerBound(rows, boundary.afterRowId + 1);
+  const partial = boundary.partial;
+  if (partial) {
+    // TX and markers can precede the first RX after a clear, even mid-line.
+    for (let i = start; i < rows.length; i++) {
+      const row = rows[i];
+      if (row.rxLine === undefined) continue;
+      if (row.rxLine === partial.line) {
+        const text = row.text.slice(partial.chars);
+        const visible = rows.slice(start, i);
+        if (text) visible.push({ ...row, text });
+        return visible.concat(rows.slice(i + 1));
+      }
+      break;
+    }
   }
-  return visible;
+  return start ? rows.slice(start) : rows;
 }

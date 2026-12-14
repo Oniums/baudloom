@@ -19,6 +19,21 @@ const path = require("node:path");
       errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     await expect(page.locator("#connect")).toBeEnabled();
+    await expect(page.locator("#welcome")).toBeVisible();
+    await page.locator("#command").focus();
+    for (const type of ["copy", "cut"]) {
+      assert.ok(
+        await page
+          .locator("#command")
+          .evaluate(
+            (node, type) =>
+              node.dispatchEvent(
+                new ClipboardEvent(type, { bubbles: true, cancelable: true }),
+              ),
+            type,
+          ),
+      );
+    }
     await expect(page.locator("#search-panel")).toBeHidden();
     await expect(page.locator("dialog[open]")).toHaveCount(0);
     await expect(page.locator(".workspace > .session-pane")).toHaveCount(1);
@@ -29,6 +44,25 @@ const path = require("node:path");
     await expect(page.locator("#serial-summary")).toContainText("230400");
     await page.locator("#connect").click();
     await expect(page.locator("#connect")).toHaveText("断开");
+    await expect(page.locator("#welcome")).toBeHidden();
+    await page.keyboard.press("Control+b");
+    await expect(page.locator("#mark-name")).toBeFocused();
+    await page.locator("#mark-name").fill("复位 <test>");
+    await page.locator("#mark-name").press("Enter");
+    await expect(page.locator("#mark-list")).toContainText("复位 <test>");
+    await page.locator("#reading-close").click();
+    await page.locator("#log-kind").selectOption("MARK");
+    await expect(page.locator("#log")).toContainText("复位 <test>");
+    await expect(page.locator("#log .rx")).toHaveCount(0);
+    await expect(page.locator("#rx-rate")).toContainText("B/s");
+    await page.locator("#export-log").click();
+    await expect(page.locator("#export-scope")).toHaveValue("filtered");
+    await page.locator("#export-close").click();
+    await page.keyboard.press("Control+l");
+    await expect(page.locator("#log .mark")).toHaveCount(0);
+    await page.keyboard.press("Control+Shift+l");
+    await expect(page.locator("#log")).toContainText("复位 <test>");
+    await page.locator("#log-kind").selectOption("all");
     await page.locator("#record-state").click();
     await expect(page.locator("#save-session")).not.toBeChecked();
     await page.locator("#status-close").click();
@@ -88,14 +122,26 @@ const path = require("node:path");
         filePaths: [file],
       });
     }, file);
-    await page.locator("#history").click();
+    await expect(page.locator("#history")).toBeEnabled();
+    await page.keyboard.press("Control+o");
     await expect(page.locator(".log-row")).toHaveCount(5);
+    await page.locator("#log-kind").selectOption("alerts");
+    await expect(page.locator(".log-row")).toHaveCount(2);
+    await page.locator("#log-kind").selectOption("all");
+    await expect(page.locator("#rx-rate")).toBeEmpty();
     await page.locator("#search-options").click();
     await expect(page.getByLabel("匹配关键词", { exact: true })).toBeVisible();
     await expect(page.locator("#search-exclude")).toBeHidden();
     await page.getByLabel("匹配关键词", { exact: true }).fill("error");
     await expect(page.locator(".log-row")).toHaveCount(2);
     await expect(page.locator(".log-row mark")).toHaveCount(2);
+    await page.locator("#search-context").selectOption("2");
+    await expect(page.locator(".log-row")).toHaveCount(5);
+    await page.keyboard.press("F3");
+    await expect(page.locator(".search-current")).toContainText("heartbeat");
+    await page.keyboard.press("Shift+F3");
+    await expect(page.locator(".search-current")).toContainText("sensor");
+    await page.locator("#search-context").selectOption("0");
     await page.locator("#search").fill("error | timeout");
     await expect(page.locator(".log-row")).toHaveCount(3);
     await page.locator("#match-next").click();

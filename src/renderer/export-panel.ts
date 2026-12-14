@@ -45,7 +45,8 @@ export function setupExport(
       !selection;
     scope.value = selection
       ? "selection"
-      : (captured.filter.onlyMatches && captured.filter.query) ||
+      : (captured.filter.kind && captured.filter.kind !== "all") ||
+          (captured.filter.onlyMatches && captured.filter.query) ||
           captured.filter.exclude
         ? "filtered"
         : fullSession

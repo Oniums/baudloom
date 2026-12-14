@@ -2,7 +2,7 @@ import { open, rename, rm } from "node:fs/promises";
 import { dirname, basename, join, extname } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { ExportRequest, ExportResult, LogRow } from "../shared";
-import { compileSearch } from "../log-search";
+import { compileSearch, contextSizes, logKinds } from "../log-search";
 import { scanSession, type SessionPart } from "./journal";
 import { rowsAfterClear } from "../clear-boundary";
 import { View } from "./view";
@@ -25,6 +25,9 @@ export function validateExport(request: ExportRequest) {
     request.query.length > 512 ||
     typeof request.exclude !== "string" ||
     request.exclude.length > 512 ||
+    (request.kind !== undefined && !logKinds.includes(request.kind)) ||
+    (request.context !== undefined &&
+      !contextSizes.includes(request.context)) ||
     [
       request.timestamps,
       request.direction,
@@ -123,9 +126,7 @@ export async function exportText(
       const items =
         request.scope === "cache"
           ? cached
-          : rowsAfterClear(cached, request).filter((row) =>
-              filter.visible(row.text),
-            );
+          : filter.select(rowsAfterClear(cached, request)).rows;
       // Bound each filesystem write while allowing cancellation of a large cached export.
       for (let i = 0; i < items.length; i += 256)
         await writeRows(items.slice(i, i + 256));

@@ -931,6 +931,9 @@ async function sendOption(page, fn) {
       "43210",
     );
     await controls(production).locator("#filter-matches").uncheck();
+    await expect(controls(production).locator(".search-current")).toContainText(
+      "43210",
+    );
     await controls(production).locator("#match-next").click();
     await expect(controls(production).locator(".search-current")).toContainText(
       "43212",
